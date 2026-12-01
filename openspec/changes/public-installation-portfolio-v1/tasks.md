@@ -7,8 +7,6 @@
 ## 2. 第一波 Go 工具 handoff
 
 - [x] 2.1 在 `mcp/gateway/openspec/changes/mcp-gateway-public-install-v1/` 创建 owner change，要求新 tag 发布跨平台 archive/checksum/SBOM、version self-check 和 dist dispatch；验收以正式 Release 资产与 owner evidence 为准。
-- [x] 2.2 在 `cli/quaestor/openspec/changes/quaestor-public-install-v1/` 创建 owner change，要求首个正式资产版本、无 Qlib 副作用 smoke、dist handoff 与 README 安装命令；验收以 GitHub Release 和干净环境 smoke 为准。
-- [x] 2.3 在 `cli/yeisme-dist/openspec/changes/next-wave-cli-package-channels-v1/` 创建 dist change，仅在 MCP Gateway/Quaestor assets 完整时添加 allowlist、Cask/Scoop/installer 生成与匿名 smoke。
 
 ## 3. 复合与 Bun CLI handoff
 

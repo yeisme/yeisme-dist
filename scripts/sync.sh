@@ -4,7 +4,8 @@
 # For every product in products.txt, copies each non-draft release (assets
 # byte-identical, notes preserved) from the source repo into
 # yeisme/yeisme-dist as release "<name>/<version>". Idempotent: complete
-# mirrors are skipped. Incomplete mirrors are deleted and re-copied.
+# mirrors are skipped. Repairs verify the replacement and back up the old
+# release before replacing it; the tag itself is kept for rollback.
 # Never rebuilds from source; refuses assets whose names trip the
 # secret-pattern denylist.
 #
@@ -47,7 +48,8 @@ fi
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 PRODUCTS_FILE="${PRODUCTS_FILE:-$ROOT/products.txt}"
 WORK="$(mktemp -d)"
-trap 'rm -rf "$WORK"' EXIT
+KEEP_WORK=0
+trap 'if [[ "$KEEP_WORK" -eq 0 ]]; then rm -rf "$WORK"; fi' EXIT
 
 # Upstream fetch-and-verify + distribution receipts (see
 # docs/distribution-contracts.md). Products with policy/<name>.json take the
@@ -138,17 +140,76 @@ failures=()
 
 write_release_notes() { # <src> <tag> <releases_json> <dir>
   local src="$1" tag="$2" reljson="$3" dir="$4"
-  jq -r --arg t "$tag" '.[] | select(.tag_name == $t) | .body // ""' \
-    "$reljson" > "$dir/.notes.md" || printf '' > "$dir/.notes.md"
   {
-    echo "Mirror of \`${src}\` release \`${tag}\` (upstream repo is private)."
-    echo
-    echo "Assets are byte-identical copies of the upstream release. Verify with the bundled checksums and SBOM. Binaries © Yeisme, provided as-is."
-    echo
-    echo '---'
-    echo
-    cat "$dir/.notes.md"
-  } > "$dir/.notes-full.md"
+    printf 'Mirror of `%s` release `%s` (upstream repo is private).\n\n' "$src" "$tag" &&
+    printf '%s\n\n---\n\n' 'Assets are byte-identical copies of the upstream release. Verify with the bundled checksums and SBOM. Binaries © Yeisme, provided as-is.' &&
+    jq -r --arg t "$tag" '.[] | select(.tag_name == $t) | .body // ""' "$reljson"
+  } > "$dir.notes.md"
+}
+
+# The release API has no atomic swap. Back up the old release's assets and
+# metadata, retain its git tag, and recreate it if the replacement fails.
+publish_release() { # <dist-tag> <existing-count (-1 if absent)> <dir> <title> <prerelease> <assets...>
+  local tag="$1" existing="$2" dir="$3" title="$4" pre="$5"
+  shift 5
+  local backup="$dir.backup" old asset count keep_before="$KEEP_WORK"
+  local -a create=(release create "$tag" --repo "$DIST_REPO" --title "$title" --notes-file "$dir.notes.md")
+  [[ "$pre" == "true" ]] && create+=(--prerelease)
+  if [[ "$existing" -lt 0 ]]; then
+    gh "${create[@]}" "$@"
+    return
+  fi
+
+  mkdir -p "$backup/assets" || return 1
+  if ! gh release view "$tag" --repo "$DIST_REPO" --json name,body,isDraft,isPrerelease,assets > "$backup/release.json" \
+     || ! jq -e --argjson n "$existing" '(.assets | length) == $n' "$backup/release.json" >/dev/null \
+     || ! jq -r '.body // ""' "$backup/release.json" > "$backup/notes.md" \
+     || ! jq -r '.assets[].name' "$backup/release.json" > "$backup/assets.txt" \
+     || ! old="$(jq -r '.name // ""' "$backup/release.json")"; then
+    echo "    ERROR $tag: could not snapshot prior release; leaving it in place" >&2
+    return 1
+  fi
+  local -a restore=(release create "$tag" --repo "$DIST_REPO" --verify-tag --title "$old" --notes-file "$backup/notes.md")
+  [[ "$(jq -r '.isDraft' "$backup/release.json")" == "true" ]] && restore+=(--draft)
+  [[ "$(jq -r '.isPrerelease' "$backup/release.json")" == "true" ]] && restore+=(--prerelease)
+  if [[ "$existing" -gt 0 ]]; then
+    if ! gh release download "$tag" --repo "$DIST_REPO" --dir "$backup/assets" --clobber; then
+      echo "    ERROR $tag: could not back up prior assets; leaving release in place" >&2
+      return 1
+    fi
+    while IFS= read -r asset; do
+      if [[ -z "$asset" || "$asset" == */* || ! -f "$backup/assets/$asset" ]]; then
+        echo "    ERROR $tag: incomplete prior asset backup; leaving release in place" >&2
+        return 1
+      fi
+      restore+=("$backup/assets/$asset")
+    done < "$backup/assets.txt"
+  fi
+
+  KEEP_WORK=1
+  if ! gh release delete "$tag" --repo "$DIST_REPO" --yes; then
+    echo "    ERROR $tag: delete failed; prior release backup retained at $backup" >&2
+    return 1
+  fi
+  if gh "${create[@]}" --verify-tag "$@"; then
+    if count="$(gh release view "$tag" --repo "$DIST_REPO" --json assets --jq '.assets | length')" \
+       && [[ "$count" == "$#" ]]; then
+      KEEP_WORK="$keep_before"
+      return 0
+    fi
+    echo "    ERROR $tag: could not confirm all replacement assets" >&2
+  fi
+
+  # Failed creates can leave a draft or partial release. A delete can also
+  # fail because no release was created; still attempt the restore.
+  gh release delete "$tag" --repo "$DIST_REPO" --yes 2>/dev/null || true
+  if gh "${restore[@]}"; then
+    KEEP_WORK="$keep_before"
+    echo "    restored prior release $tag after publish failure" >&2
+  else
+    echo "    ERROR $tag: restore failed; prior release backup retained at $backup" >&2
+  fi
+  return 1
 }
 
 while IFS='|' read -r name src strip; do
@@ -186,10 +247,15 @@ while IFS='|' read -r name src strip; do
 
     n_assets="$(jq -r --arg t "$tag" '.[] | select(.tag_name == $t) | .assets | length' "$WORK/$name.json")"
     existing_n="$(jq -r --arg t "$dist_tag" '.[] | select(.tag == $t) | .n' "$WORK/$name.existing.json" | head -n1)"
-    [[ -z "$existing_n" || "$existing_n" == "null" ]] && existing_n=0
+    [[ -z "$existing_n" || "$existing_n" == "null" ]] && existing_n=-1
 
     if [[ "$n_assets" -eq 0 ]]; then
       echo "    skip  $dist_tag (no assets)"
+      skipped=$((skipped+1)); continue
+    fi
+
+    if [[ "$existing_n" -ge 0 && "$existing_n" -ne "$n_assets" && "$REPAIR" -eq 0 ]]; then
+      echo "    skip  $dist_tag (--no-repair)"
       skipped=$((skipped+1)); continue
     fi
 
@@ -237,21 +303,18 @@ while IFS='|' read -r name src strip; do
       action="mirror"
       if [[ "$existing_n" -eq "$n_assets" ]]; then
         action="receipt-only"   # pre-policy mirror converging to a receipt
-      elif [[ "$existing_n" -gt 0 ]]; then
+      elif [[ "$existing_n" -ge 0 ]]; then
         action="repair"
         echo "    repair $dist_tag (dist has $existing_n/$n_assets assets, upstream verified)"
-        gh release delete "$dist_tag" --repo "$DIST_REPO" --cleanup-tag --yes \
-          || { failures+=("$name: $dist_tag delete failed"); failed=$((failed+1)); continue; }
-        repaired=$((repaired+1))
       fi
 
       if [[ "$action" != "receipt-only" ]]; then
-        write_release_notes "$src" "$tag" "$WORK/$name.json" "$dir"
-        if ! gh release create "$dist_tag" --repo "$DIST_REPO" \
-             --title "$name $ver" --notes-file "$dir/.notes-full.md" "$dir"/*; then
+        if ! write_release_notes "$src" "$tag" "$WORK/$name.json" "$dir" \
+           || ! publish_release "$dist_tag" "$existing_n" "$dir" "$name $ver" false "$dir"/*; then
           record_failed_attempt "$name" "$ver" "$(emit_fail mirror_publish_failed)"
           failures+=("$name: $dist_tag publish failed"); failed=$((failed+1)); continue
         fi
+        [[ "$action" == "repair" ]] && repaired=$((repaired+1))
       fi
 
       # Post-mirror exact digest verification: re-download the public mirror
@@ -287,32 +350,21 @@ while IFS='|' read -r name src strip; do
       skipped=$((skipped+1)); continue
     fi
 
-    if [[ "$existing_n" -gt 0 ]]; then
+    if [[ "$existing_n" -ge 0 ]]; then
       echo "    repair $dist_tag (dist has $existing_n/$n_assets assets)"
-      if [[ "$REPAIR" -eq 0 ]]; then
-        echo "    skip  $dist_tag (--no-repair)"
-        skipped=$((skipped+1)); continue
-      fi
-      if [[ "$DRY_RUN" -eq 1 ]]; then
-        echo "    dry-run would delete and re-mirror $dist_tag"
-        continue
-      fi
-      gh release delete "$dist_tag" --repo "$DIST_REPO" --cleanup-tag --yes \
-        || { failures+=("$name: $dist_tag delete failed"); failed=$((failed+1)); continue; }
-      repaired=$((repaired+1))
     fi
-
     if [[ "$DRY_RUN" -eq 1 ]]; then
-      echo "    dry-run would mirror $dist_tag ($n_assets assets)"
+      echo "    dry-run would prepare and mirror $dist_tag ($n_assets assets)"
       continue
     fi
 
     jq -r --arg t "$tag" '.[] | select(.tag_name == $t) | .assets[].name' \
       "$WORK/$name.json" > "$WORK/assets.txt"
+    mapfile -t assets < "$WORK/assets.txt"
     bad=""
-    while IFS= read -r a; do
-      if denied "$a" "$name"; then bad="$bad $a"; fi
-    done < "$WORK/assets.txt"
+    for a in "${assets[@]}"; do
+      if [[ -z "$a" || "$a" == */* ]] || denied "$a" "$name"; then bad="$bad ${a:-<empty>}"; fi
+    done
     if [[ -n "$bad" ]]; then
       echo "    ERROR $dist_tag: denied asset name(s):$bad" >&2
       failures+=("$name: $dist_tag denied asset:$bad"); failed=$((failed+1)); continue
@@ -323,29 +375,52 @@ while IFS='|' read -r name src strip; do
     gh release download "$tag" -R "$src" --dir "$dir" --clobber \
       || { failures+=("$name: $dist_tag download failed"); failed=$((failed+1)); continue; }
 
-    ck="$(cd "$dir" && ls -- *checksums*.txt 2>/dev/null | head -n1 || true)"
+    files=()
+    ck=""
+    for a in "${assets[@]}"; do
+      if [[ ! -f "$dir/$a" ]]; then
+        failures+=("$name: $dist_tag missing downloaded asset: $a"); failed=$((failed+1)); continue 2
+      fi
+      files+=("$dir/$a")
+      [[ -z "$ck" && "$a" == *checksums*.txt ]] && ck="$a"
+    done
     if [[ -n "$ck" ]]; then
-      (cd "$dir" && sha256sum --check "$ck" --ignore-missing >/dev/null) \
+      (cd "$dir" && sha256sum --check --ignore-missing -- "$ck" >/dev/null) \
         || { failures+=("$name: $dist_tag checksum mismatch"); failed=$((failed+1)); continue; }
+    elif [[ "$existing_n" -ge 0 ]]; then
+      failures+=("$name: $dist_tag repair requires upstream checksums"); failed=$((failed+1)); continue
+    fi
+    if [[ "$existing_n" -ge 0 ]]; then
+      for a in "${assets[@]}"; do
+        case "$a" in
+          *.tar.gz|*.tgz|*.zip)
+            if ! digest="$(checksum_digest_for_asset "$dir/$ck" "$a")" || [[ ! "$digest" =~ ^[0-9a-f]{64}$ ]]; then
+              failures+=("$name: $dist_tag repair requires exactly one valid checksum for $a")
+              failed=$((failed+1)); continue 2
+            fi
+            if ! actual="$(sha256sum < "$dir/$a")" || [[ "${actual%% *}" != "$digest" ]]; then
+              failures+=("$name: $dist_tag checksum mismatch for $a")
+              failed=$((failed+1)); continue 2
+            fi ;;
+        esac
+      done
     fi
 
-    write_release_notes "$src" "$tag" "$WORK/$name.json" "$dir"
-
-    args=(release create "$dist_tag" --repo "$DIST_REPO"
-          --title "$name $ver" --notes-file "$dir/.notes-full.md")
-    if [[ "$(jq -r --arg t "$tag" '.[] | select(.tag_name == $t) | .prerelease' "$WORK/$name.json")" == "true" ]]; then
-      args+=(--prerelease)
+    pre="$(jq -r --arg t "$tag" '.[] | select(.tag_name == $t) | .prerelease' "$WORK/$name.json")"
+    if ! write_release_notes "$src" "$tag" "$WORK/$name.json" "$dir" \
+       || ! publish_release "$dist_tag" "$existing_n" "$dir" "$name $ver" "$pre" "${files[@]}"; then
+      failures+=("$name: $dist_tag publish failed"); failed=$((failed+1)); continue
     fi
-    gh "${args[@]}" "$dir"/* \
-      || { failures+=("$name: $dist_tag publish failed"); failed=$((failed+1)); continue; }
-
-    mirrored="$(gh release view "$dist_tag" -R "$DIST_REPO" --json assets --jq '.assets | length')"
-    if [[ "$mirrored" -eq "$n_assets" ]]; then
-      synced=$((synced+1))
+    if [[ "$existing_n" -ge 0 ]]; then
+      repaired=$((repaired+1))
     else
-      failures+=("$name: $dist_tag mirrored $mirrored/$n_assets assets")
-      failed=$((failed+1))
+      mirrored="$(gh release view "$dist_tag" -R "$DIST_REPO" --json assets --jq '.assets | length')"
+      if [[ "$mirrored" -ne "$n_assets" ]]; then
+        failures+=("$name: $dist_tag mirrored $mirrored/$n_assets assets")
+        failed=$((failed+1)); continue
+      fi
     fi
+    synced=$((synced+1))
   done
 done < "$PRODUCTS_FILE"
 

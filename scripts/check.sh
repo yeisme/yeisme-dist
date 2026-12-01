@@ -20,6 +20,7 @@ check bash -n scripts/check.sh
 check bash -n scripts/lib/verify.sh
 check bash -n scripts/lib/catalog.sh
 check bash -n scripts/test-offline.sh
+check bash -n scripts/test-release-safety.sh
 check bash -n scripts/generate-package-manifests.sh
 check bash -n scripts/test-scaena-packages.sh
 check bash -n scripts/rc-channel.sh
@@ -27,6 +28,7 @@ check bash -n scripts/rollback-manifests.sh
 check bash -n scripts/test-scaena-channels-lifecycle.sh
 check bash -n install.sh
 check scripts/test-offline.sh
+check bash scripts/test-release-safety.sh
 check scripts/test-scaena-packages.sh
 check scripts/test-scaena-channels-lifecycle.sh
 
@@ -72,7 +74,7 @@ if [[ -f catalog.json ]]; then
       fail=1
     fi
   done
-  if [[ ! -e bucket/scaena.json && ! -e bucket/anatomia.json ]]; then
+  if [[ ! -e bucket/anatomia.json ]]; then
     echo "ok  Scoop excludes products without Windows archives"
   else
     echo "FAIL Scoop manifest generated without a Windows archive" >&2

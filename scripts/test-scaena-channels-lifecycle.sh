@@ -255,7 +255,14 @@ t_catalog_pick_latest_semantics() {
 t_rollback_drill() {
   local drill="$SBX/drill"
   mkdir -p "$drill/receipts/scaena"
-  cp "$REAL_ROOT/catalog.json" "$drill/catalog.json"
+  # Keep the fixture's historical rollback shape stable as the live catalog
+  # gains newer Scaena releases. The drill targets v0.4.0 and restores the
+  # legacy v0.2.1 single-package release.
+  jq '(.products[] | select(.name == "scaena")) |=
+      (.latest = "scaena/v0.2.1"
+       | .releases = [.releases[] | select(.version == "v0.2.1")]
+       | .release_count = (.releases | length))' \
+    "$REAL_ROOT/catalog.json" > "$drill/catalog.json"
   cp "$REAL_ROOT/README.md" "$drill/README.md"
   # Seed the promoted (defective) v0.4.0 state exactly like a sync would.
   promote_catalog "$drill/catalog.json" "$drill/catalog.json" "0.4.0" || return 1

@@ -88,6 +88,8 @@ usage: install.sh <product> [version] [--to DIR]
   version   vX.Y.Z (default: newest release); plain X.Y.Z also accepted
   --to      install directory (default: ~/.yeisme/bin)
   --list    print mirrored products and latest tags
+
+  Installation requires release checksums and sha256sum or shasum.
 EOF
 }
 
@@ -248,38 +250,56 @@ if package_prefix="$(scaena_package_prefix "$package")"; then
 fi
 [[ -n "$asset_url" ]] || die "no $os/$arch archive in $rel_tag"
 
-TMP="$(mktemp -d)"
-trap 'rm -rf "$TMP"' EXIT
-curl -fsSL --retry 3 --retry-delay 2 -o "$TMP/$(basename "$asset_url")" "$asset_url" \
-  || die "download failed: $asset_url"
+ck_url="$(awk '/checksums[^/]*\.txt$/ { print; exit }' <<<"$urls")" \
+  || die "could not select release checksums file"
+[[ -n "$ck_url" ]] || die "release $rel_tag ships no checksums file"
 
-ck_url="$(printf '%s\n' "$urls" | grep -E 'checksums[^/]*\.txt$' | head -n1 || true)"
-if [[ -n "$ck_url" ]]; then
-  curl -fsSL --retry 3 --retry-delay 2 -o "$TMP/$(basename "$ck_url")" "$ck_url" || true
-  ckfile="$TMP/$(basename "$ck_url")"
-  if [[ -f "$ckfile" ]]; then
-    want="$(grep -F "$(basename "$asset_url")" "$ckfile" | head -n1 | awk '{print $1}')"
-    if [[ -n "$want" ]]; then
-      got=""
-      if command -v sha256sum >/dev/null 2>&1; then
-        got="$(sha256sum "$TMP/$(basename "$asset_url")" | awk '{print $1}')"
-      elif command -v shasum >/dev/null 2>&1; then
-        got="$(shasum -a 256 "$TMP/$(basename "$asset_url")" | awk '{print $1}')"
-      else
-        echo "install: warning: no sha256 tool found, skipping verification" >&2
-      fi
-      [[ -z "$got" || "$got" == "$want" ]] || die "checksum mismatch for $(basename "$asset_url")"
-      [[ -n "$got" ]] && echo "install: checksum ok ($(basename "$asset_url"))"
-    fi
-  fi
+if command -v sha256sum >/dev/null 2>&1; then
+  hash_cmd=(sha256sum)
+elif command -v shasum >/dev/null 2>&1; then
+  hash_cmd=(shasum -a 256)
 else
-  echo "install: warning: release ships no checksums file, skipping verification" >&2
+  die "sha256sum or shasum is required to verify the archive"
 fi
+
+TMP="$(mktemp -d)" || die "could not create a temporary directory"
+trap 'rm -rf "$TMP"' EXIT
+archive_name="${asset_url##*/}"
+archive="$TMP/archive"
+ckfile="$TMP/checksums"
+curl -fsSL --retry 3 --retry-delay 2 -o "$ckfile" "$ck_url" \
+  || die "checksums download failed: $ck_url"
+[[ -f "$ckfile" ]] || die "checksums download did not produce a file"
+
+# Compare the whole filename, not a substring (e.g. an SBOM sidecar).
+# Accept the GNU binary marker, a relative ./ prefix, and CRLF line endings.
+want="$(LC_ALL=C EXPECTED="$archive_name" awk '
+  { sub(/\r$/, "") }
+  NF >= 2 {
+    name = $0
+    sub(/^[[:blank:]]*[^[:blank:]]+[[:blank:]]+/, "", name)
+    sub(/^\*/, "", name)
+    sub(/^\.\//, "", name)
+    if (name == ENVIRON["EXPECTED"]) { count++; digest = tolower($1) }
+  }
+  END { if (count != 1) exit 1; print digest }
+' "$ckfile")" || die "expected exactly one checksum row for $archive_name"
+[[ "$want" =~ ^[0-9a-f]{64}$ ]] || die "invalid SHA-256 digest for $archive_name"
+
+curl -fsSL --retry 3 --retry-delay 2 -o "$archive" "$asset_url" \
+  || die "download failed: $asset_url"
+[[ -f "$archive" ]] || die "archive download did not produce a file"
+got="$("${hash_cmd[@]}" < "$archive")" || die "SHA-256 calculation failed for $archive_name"
+got="${got%%[[:space:]]*}"
+[[ "$got" =~ ^[0-9a-fA-F]{64}$ ]] || die "invalid computed SHA-256 digest for $archive_name"
+got="$(LC_ALL=C tr 'A-F' 'a-f' <<<"$got")" || die "could not normalize SHA-256 digest"
+[[ "$got" == "$want" ]] || die "checksum mismatch for $archive_name"
+echo "install: checksum ok ($archive_name)"
 
 mkdir -p "$TMP/extract"
 case "$asset_url" in
-  *.zip) unzip -q "$TMP/$(basename "$asset_url")" -d "$TMP/extract" || die "unzip failed" ;;
-  *) tar -xzf "$TMP/$(basename "$asset_url")" -C "$TMP/extract" || die "extract failed" ;;
+  *.zip) unzip -q "$archive" -d "$TMP/extract" || die "unzip failed" ;;
+  *) tar -xzf "$archive" -C "$TMP/extract" || die "extract failed" ;;
 esac
 
 bin="$(find "$TMP/extract" -type f -name "$package" | head -n1 || true)"

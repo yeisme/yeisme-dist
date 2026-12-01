@@ -2,7 +2,6 @@
 
 截至 2026-09-04，公共 `yeisme-dist` 已能匿名镜像并安装 Eikona、Pinax、Auctra、Scaena、gitea-mcp、Sonora、Anatomia 与 credentialctl。Homebrew 使用公共 Cask tap；Scoop 只为具有 Windows ZIP 的产品生成 manifest。当前缺口不是“再写几条安装命令”，而是不同产品形态缺少统一、诚实的渠道准入模型：
 
-- `mcp-gateway` 与 `quaestor` 已有 GoReleaser 和 tag workflow，但尚无可镜像 Release 资产。
 - 原执行 owner 子项目（已退役）曾有实验性 Linux x64 standalone bundle，但没有稳定多平台 Release；package 仍为 private。
 - `yeisme-workbench` 是 Web + Go service 组合，不应伪装成普通单二进制 CLI。
 - API gateway、后台服务、共享库、内容仓和 Skills 有自己的交付渠道，强行加入 Brew/Scoop 会模糊初始化、凭据、数据和运维边界。
@@ -106,7 +105,6 @@ flowchart TD
 | 项目 | 准入 | 推荐首选渠道 | 当前状态 | 进入稳定安装的门槛 | owner handoff |
 | --- | --- | --- | --- | --- | --- |
 | MCP Gateway | `split-owner` | dist installer + Homebrew + Scoop | `pipeline_ready`；`v0.1.0` 无资产 | 发布新不可变 tag 与跨平台 archive/checksum/SBOM，镜像后做 quickstart-free version smoke | `mcp/gateway/openspec/changes/mcp-gateway-public-install-v1/` |
-| Quaestor | `split-owner` | dist installer + Homebrew + Scoop | `pipeline_ready`；无 GitHub Release | 发布首个正式资产版本，验证 archive root binary、version、安装/卸载且不运行 Qlib | `cli/quaestor/openspec/changes/quaestor-public-install-v1/` |
 | 已退役执行 owner | `split-owner` | owner standalone bundle；稳定后接 dist | `pipeline_ready`（preview，仅 Linux x64 Actions artifact） | （2026-09-26 整体退役，不再适用；若重新准入需新 change） | 原子项目内 change 随退役移除 |
 | Short Drama Radar（已退役） | `reject-now` | 不再创建分发渠道 | 2026-10-01用户撤销，未实现/未发布 | 私有封存与历史合同保留；未来重启需独立准入决定 | 原发布handoff取消，见根Radar退役记录 |
 
@@ -163,7 +161,6 @@ flowchart TD
 ## Migration Plan
 
 1. 冻结本规格与项目矩阵，不修改现有 8 个已验证产品的命令。
-2. 第一波：MCP Gateway、Quaestor。两者已有 release pipeline，先发布新的资产版本并接入 dist。
 4. 第三波（已取消）：原执行 owner 子项目（2026-09-26 退役）的实验 Linux bundle 晋级计划随退役终止。
 5. 第四波：Short Drama Radar。建立 Bun standalone release 和可选 schedule 安装合同。
 6. Workbench 与后台服务分别建立应用/OCI 部署设计；不阻塞 CLI 分发波次。

@@ -17,6 +17,8 @@ anatomia|yeisme/anatomia|
 mcp-gateway|yeisme/mcp-gateway|
 credentialctl|yeisme/credentialctl|
 # Not yet: aigora
-# (tags with 0 assets and no current goreleaser publish), quaestor, mediahub,
+# (tags with 0 assets and no current goreleaser publish), mediahub,
 # cohors.
 template-registry|yeisme/backend-server-template-registry|
+manju|yeisme/yeisme-agent|manju/
+drivebridge|yeisme/drivebridge|

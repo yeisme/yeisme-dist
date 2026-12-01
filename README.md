@@ -1,9 +1,9 @@
 # yeisme-dist
 
-Unified **public** binary distribution for Yeisme products. Product source
-repositories stay private; their release artifacts are mirrored here
-byte-identically so anyone can download and install **without a GitHub
-token**.
+Unified **public** binary and suite distribution for open-source Yeisme products
+(**MuWeave** and **Lares**). Release artifacts from each open-source repository are
+mirrored here byte-identically with checksums so anyone can install or upgrade a
+verified compatible suite with one command.
 
 `catalog.json` is the public index of every mirrored `<product>/vX.Y.Z`
 release (latest tag, asset names, counts). The installer reads it first
@@ -16,20 +16,21 @@ Numbers below come from `catalog.json` (regenerated on every sync).
 <!-- catalog-products:start -->
 | Product | Latest | Releases | Upstream repo |
 |---|---|---|---|
-| eikona | eikona/v0.8.1 | 22 | `yeisme/eikona` |
-| pinax | pinax/v0.3.0 | 10 | `yeisme/pinax` |
+| eikona | eikona/v0.8.10 | 23 | `yeisme/eikona` |
+| pinax | pinax/v0.3.1 | 11 | `yeisme/pinax` |
 | auctra | auctra/v0.3.0 | 5 | `yeisme/auctra` |
-| scaena | scaena/v0.2.1 | 2 | `yeisme/scaena` |
+| scaena | scaena/v0.3.3 | 3 | `yeisme/scaena` |
 | gitea-mcp | gitea-mcp/v2.3.3 | 2 | `yeisme/gitea-mcp` |
 | sonora | sonora/v0.2.2 | 3 | `yeisme/sonora` |
 | anatomia | anatomia/v0.3.0 | 1 | `yeisme/anatomia` |
 | mcp-gateway | - | 0 | `yeisme/mcp-gateway` |
 | credentialctl | credentialctl/v0.4.0 | 2 | `yeisme/credentialctl` |
 | template-registry | template-registry/v0.1.0 | 1 | `yeisme/backend-server-template-registry` |
+| manju | - | 0 | `yeisme/yeisme-agent` |
+| drivebridge | - | 0 | `yeisme/drivebridge` |
 <!-- catalog-products:end -->
 
 Releases are tagged `<product>/vX.Y.Z`. More products are appended to
-`products.txt` as they ship binary releases (quaestor,
 mediahub, aigora, cohors, …).
 
 ## Install
