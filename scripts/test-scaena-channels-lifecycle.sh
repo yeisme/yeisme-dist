@@ -22,9 +22,8 @@
 set -euo pipefail
 
 REAL_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
-command -v jq >/dev/null || { echo 'jq required' >&2; exit 2; }
-command -v sha256sum >/dev/null || { echo 'sha256sum required' >&2; exit 2; }
-command -v ruby >/dev/null || { echo 'ruby required' >&2; exit 2; }
+source "$REAL_ROOT/scripts/lib/common.sh"
+require_cmds jq sha256sum
 
 # Transitional guard: skip cleanly on trees without the §4.1/§6.4 files.
 if [[ ! -x "$REAL_ROOT/scripts/rc-channel.sh" ]] \
@@ -39,8 +38,6 @@ SBX="$(mktemp -d)"
 trap 'rm -rf "$SBX"' EXIT
 
 fail=0
-ok()  { echo "ok  $1"; }
-bad() { echo "FAIL $1" >&2; fail=1; }
 
 ROOT="$SBX/picker-root"
 export ROOT
@@ -137,7 +134,7 @@ t_rc_channel_lifecycle() {
   for pkg in "${SCAENA_PKGS[@]}"; do
     cask="$root/Tap/Casks/$pkg.rb"; scoop="$root/Bucket/bucket/$pkg.json"
     [[ -s "$cask" && -s "$scoop" ]] || return 1
-    ruby -c "$cask" >/dev/null 2>&1 || return 1
+    check_cask_syntax "$cask" || return 1
     grep -qF 'version "0.4.0-rc.1"' "$cask" || return 1
     grep -qF "binary \"$pkg\"" "$cask" || return 1
     grep -qF "url \"https://github.com/yeisme/yeisme-dist/releases/download/scaena/v#{version}/${pkg}_" "$cask" || return 1

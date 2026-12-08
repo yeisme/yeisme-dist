@@ -1,0 +1,189 @@
+{
+  "schema_version": "yeisme.dist_suite.v1",
+  "suite": "muweave",
+  "description": "MuWeave AI drama production suite distribution manifest covering mirrored Go CLIs and non-Go workspace components.",
+  "updated_at": "2026-12-03",
+  "components": [
+    {
+      "name": "anatomia",
+      "profile": "core",
+      "distribution": "yeisme-dist",
+      "dist_product": "anatomia",
+      "target_release_line": "v4",
+      "min_version": ">=4.0.0",
+      "scoop_ready_from": "4.0.0",
+      "platforms": [
+        "darwin/arm64",
+        "darwin/amd64",
+        "linux/amd64",
+        "linux/arm64",
+        "windows/amd64",
+        "windows/arm64"
+      ],
+      "channels": ["install.sh", "homebrew", "scoop"]
+    },
+    {
+      "name": "auctra",
+      "profile": "core",
+      "distribution": "yeisme-dist",
+      "dist_product": "auctra",
+      "min_version": ">=0.3.0",
+      "platforms": [
+        "darwin/arm64",
+        "darwin/amd64",
+        "linux/amd64",
+        "linux/arm64",
+        "windows/amd64",
+        "windows/arm64"
+      ],
+      "channels": ["install.sh", "homebrew", "scoop"]
+    },
+    {
+      "name": "scaena",
+      "profile": "core",
+      "distribution": "yeisme-dist",
+      "dist_product": "scaena",
+      "min_version": ">=0.3.3",
+      "platforms": [
+        "darwin/arm64",
+        "darwin/amd64",
+        "linux/amd64",
+        "linux/arm64",
+        "windows/amd64",
+        "windows/arm64"
+      ],
+      "channels": ["install.sh", "homebrew", "scoop"]
+    },
+    {
+      "name": "eikona",
+      "profile": "core",
+      "distribution": "yeisme-dist",
+      "dist_product": "eikona",
+      "min_version": ">=0.8.10",
+      "platforms": [
+        "darwin/arm64",
+        "darwin/amd64",
+        "linux/amd64",
+        "linux/arm64",
+        "windows/amd64",
+        "windows/arm64"
+      ],
+      "channels": ["install.sh", "homebrew", "scoop"]
+    },
+    {
+      "name": "sonora",
+      "profile": "core",
+      "distribution": "yeisme-dist",
+      "dist_product": "sonora",
+      "min_version": ">=0.2.2",
+      "platforms": [
+        "darwin/arm64",
+        "darwin/amd64",
+        "linux/amd64",
+        "linux/arm64",
+        "windows/amd64",
+        "windows/arm64"
+      ],
+      "channels": ["install.sh", "homebrew", "scoop"]
+    },
+    {
+      "name": "pinax",
+      "profile": "knowledge",
+      "distribution": "yeisme-dist",
+      "dist_product": "pinax",
+      "min_version": ">=0.3.1",
+      "platforms": [
+        "darwin/arm64",
+        "darwin/amd64",
+        "linux/amd64",
+        "linux/arm64",
+        "windows/amd64",
+        "windows/arm64"
+      ],
+      "channels": ["install.sh", "homebrew", "scoop"]
+    },
+    {
+      "name": "credentialctl",
+      "profile": "shared",
+      "distribution": "yeisme-dist",
+      "dist_product": "credentialctl",
+      "min_version": ">=0.4.0",
+      "platforms": [
+        "darwin/arm64",
+        "darwin/amd64",
+        "linux/amd64",
+        "linux/arm64",
+        "windows/amd64"
+      ],
+      "channels": ["install.sh", "homebrew", "scoop"]
+    },
+    {
+      "name": "drivebridge",
+      "profile": "assets",
+      "distribution": "yeisme-dist",
+      "dist_product": "drivebridge",
+      "min_version": ">=0.1.0",
+      "platforms": [
+        "darwin/arm64",
+        "darwin/amd64",
+        "linux/amd64",
+        "linux/arm64",
+        "windows/amd64",
+        "windows/arm64"
+      ],
+      "channels": ["install.sh"]
+    },
+    {
+      "name": "manju",
+      "profile": "assets",
+      "distribution": "yeisme-dist",
+      "dist_product": "manju",
+      "min_version": ">=0.1.0",
+      "platforms": [
+        "linux/amd64",
+        "linux/arm64"
+      ],
+      "channels": ["install.sh"]
+    },
+    {
+      "name": "muweave-dsh",
+      "profile": "host-plugin",
+      "distribution": "dsh-plugin-pack",
+      "source_path": "cli/muweave-dsh",
+      "package_name": "muweave-dsh-monorepo",
+      "min_version": ">=0.1.0",
+      "runtime": {
+        "node": ">=22.19.0",
+        "package_manager": "pnpm@10.16.1",
+        "dsh": ">=0.2.2-rc.1 <0.3.0"
+      },
+      "install_contract": {
+        "method": "pnpm-workspace-pack",
+        "command": "pnpm install --frozen-lockfile && pnpm pack:plugins"
+      },
+      "verify_contract": {
+        "command": "pnpm typecheck && pnpm test",
+        "offline": true
+      }
+    },
+    {
+      "name": "manju-hotlist",
+      "profile": "research",
+      "distribution": "bun-cli",
+      "source_path": "cli/manju-hotlist",
+      "package_name": "@yeisme/manju-hotlist",
+      "min_version": ">=0.2.0-rc.6",
+      "runtime": {
+        "bun": ">=1.3.14 <2"
+      },
+      "install_contract": {
+        "method": "bun-workspace-pack",
+        "command": "bun install --frozen-lockfile && bun run pack"
+      },
+      "verify_contract": {
+        "command": "bun run typecheck && bun run test",
+        "offline": true
+      }
+    }
+  ]
+}

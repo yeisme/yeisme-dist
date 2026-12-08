@@ -9,8 +9,8 @@
 set -euo pipefail
 
 REAL_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
-command -v jq >/dev/null || { echo 'jq required' >&2; exit 2; }
-command -v sha256sum >/dev/null || { echo 'sha256sum required' >&2; exit 2; }
+source "$REAL_ROOT/scripts/lib/common.sh"
+require_cmds jq sha256sum
 
 SBX="$(mktemp -d)"
 trap 'rm -rf "$SBX"' EXIT
@@ -31,8 +31,6 @@ REV0=2222222222222222222222222222222222222222
 REV1=3333333333333333333333333333333333333333
 
 fail=0
-ok()   { echo "ok  $1"; }
-bad()  { echo "FAIL $1" >&2; fail=1; }
 
 reset_receipts() { rm -rf "$ROOT/receipts"; }
 

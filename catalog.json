@@ -2390,8 +2390,24 @@
       "releases": []
     },
     {
+      "name": "manju-hotlist",
+      "source_repo": "yeisme/manju-hotlist",
+      "latest": null,
+      "verified_latest": null,
+      "release_count": 0,
+      "releases": []
+    },
+    {
       "name": "drivebridge",
       "source_repo": "yeisme/drivebridge",
+      "latest": null,
+      "verified_latest": null,
+      "release_count": 0,
+      "releases": []
+    },
+    {
+      "name": "forma",
+      "source_repo": "yeisme/forma",
       "latest": null,
       "verified_latest": null,
       "release_count": 0,

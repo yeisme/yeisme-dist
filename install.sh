@@ -3,22 +3,32 @@
 # yeisme/yeisme-dist repository.
 #
 #   curl -fsSL https://raw.githubusercontent.com/yeisme/yeisme-dist/main/install.sh | bash -s <product> [version] [--to DIR]
+#   curl -fsSL https://raw.githubusercontent.com/yeisme/yeisme-dist/main/install.sh | bash -s rollback <product> [version]
 #
 # Resolves the newest <product>/vX.Y.Z release (catalog.json first, then
 # paginated GitHub Releases), picks the archive for the detected OS/arch,
 # verifies it against the release checksums, extracts the binary, and
-# installs it to ~/.yeisme/bin (override with --to).
+# installs it into the single authoritative slot:
+#   ~/.local/share/yeisme/releases/<app>/<version>/<app>
+#   ~/.local/share/yeisme/bin/<app>  -> releases/<app>/<version>/<app>
+#   ~/.local/bin/<app>               -> ~/.local/share/yeisme/bin/<app>
+# Override with --to DIR for direct single-file installation.
 set -euo pipefail
 
 DIST_REPO="${DIST_REPO:-yeisme/yeisme-dist}"
 DIST_CATALOG_URL="${DIST_CATALOG_URL:-https://raw.githubusercontent.com/${DIST_REPO}/main/catalog.json}"
 # Offline fixture tests override the GitHub API base with a local server.
 DIST_API_BASE="${DIST_API_BASE:-https://api.github.com}"
-DEST="${HOME}/.yeisme/bin"
+YEISME_DATA_DIR="${YEISME_DATA_DIR:-${XDG_DATA_HOME:-${HOME}/.local/share}/yeisme}"
+YEISME_LOCAL_BIN_DIR="${YEISME_LOCAL_BIN_DIR:-${HOME}/.local/bin}"
+DEST=""
+CUSTOM_DEST=0
+NO_LOCAL_BIN=0
+ROLLBACK=0
 product=""
 version=""
 
-KNOWN_FALLBACK=(eikona pinax auctra scaena gitea-mcp sonora anatomia mcp-gateway credentialctl)
+KNOWN_FALLBACK=(eikona pinax auctra scaena gitea-mcp sonora anatomia mcp-gateway credentialctl forma drivebridge manju-hotlist template-registry manju)
 
 # Static Scaena package aliases (scaena-v0-4-package-channels-v1): one catalog
 # product "scaena", three public package names mapping to archive prefixes of
@@ -38,6 +48,96 @@ scaena_package_prefix() {
     scaena-production-worker) echo "scaena-production-worker_" ;;
     *) return 1 ;;
   esac
+}
+
+die() { echo "install: $*" >&2; exit 1; }
+
+canonical_path() {
+  local p="$1"
+  if command -v readlink >/dev/null 2>&1; then
+    local r
+    if r="$(readlink -f "$p" 2>/dev/null)" && [[ -n "$r" ]]; then
+      printf '%s\n' "$r"
+      return 0
+    fi
+  fi
+  local dir base
+  if [[ "$p" == */* ]]; then
+    dir="${p%/*}"
+    base="${p##*/}"
+    [[ -z "$dir" ]] && dir="/"
+  else
+    dir="."
+    base="$p"
+  fi
+  if [[ -d "$dir" ]]; then
+    printf '%s/%s\n' "$(cd -P "$dir" 2>/dev/null && pwd -P)" "$base"
+    return 0
+  fi
+  printf '%s\n' "$p"
+}
+
+atomic_symlink() {
+  local target="$1" link_path="$2"
+  local link_dir tmp_link
+  link_dir="${link_path%/*}"
+  [[ "$link_dir" == "$link_path" ]] && link_dir="."
+  mkdir -p "$link_dir"
+  tmp_link="${link_dir}/.${package}.link.$$"
+  rm -f "$tmp_link"
+  ln -s "$target" "$tmp_link" || die "failed to create symlink $tmp_link -> $target"
+  mv -f "$tmp_link" "$link_path" || { rm -f "$tmp_link"; die "failed to atomically update symlink $link_path"; }
+}
+
+atomic_write_file() {
+  local content="$1" dest_path="$2"
+  local dest_dir tmp_file
+  dest_dir="${dest_path%/*}"
+  [[ "$dest_dir" == "$dest_path" ]] && dest_dir="."
+  mkdir -p "$dest_dir"
+  tmp_file="${dest_dir}/.${package}.meta.$$"
+  printf '%s\n' "$content" > "$tmp_file" || die "failed to write $tmp_file"
+  mv -f "$tmp_file" "$dest_path" || { rm -f "$tmp_file"; die "failed to update $dest_path"; }
+}
+
+warn_path_shadows() {
+  local pkg="$1" auth_bin="$2" slot_bin="${3:-$2}"
+  local auth_real slot_real preferred_dir
+  auth_real="$(canonical_path "$auth_bin")"
+  slot_real="$(canonical_path "$slot_bin")"
+  preferred_dir="${auth_bin%/*}"
+  [[ "$preferred_dir" == "$auth_bin" ]] && preferred_dir="."
+
+  local -a path_dirs=()
+  local -a shadows=()
+  local IFS=':'
+  read -r -a path_dirs <<<"${PATH:-}"
+  IFS=$' \t\n'
+
+  local dir cand cand_real
+  for dir in "${path_dirs[@]}"; do
+    [[ -z "$dir" ]] && dir="."
+    cand="${dir%/}/${pkg}"
+    [[ -x "$cand" && ! -d "$cand" ]] || continue
+    cand_real="$(canonical_path "$cand")"
+    if [[ "$cand" == "$auth_bin" || "$cand" == "$slot_bin" || "$cand_real" == "$auth_real" || "$cand_real" == "$slot_real" ]]; then
+      break
+    fi
+    shadows+=("$cand")
+  done
+
+  if [[ "${#shadows[@]}" -gt 0 ]]; then
+    echo "install: WARNING: PATH shadow detected for '$pkg':" >&2
+    local s
+    for s in "${shadows[@]}"; do
+      echo "  earlier on PATH: $s" >&2
+    done
+    echo "  authoritative:   $auth_bin" >&2
+    echo "install: cleanup guidance (no files were deleted automatically):" >&2
+    echo "  - Inspect or remove the stale copy (e.g. 'rm ${shadows[0]}' or 'brew uninstall $pkg' if Homebrew-managed)" >&2
+    echo "  - Ensure '$preferred_dir' precedes shadowed directories in your PATH:" >&2
+    echo "      export PATH=\"$preferred_dir:\$PATH\"" >&2
+  fi
 }
 
 auth=()
@@ -81,13 +181,22 @@ usage() {
   local products
   products="$(product_list | paste -sd, - | sed 's/,/, /g')"
   cat <<EOF
-usage: install.sh <product> [version] [--to DIR]
+usage: install.sh <product> [version] [--to DIR] [--no-local-bin]
+       install.sh rollback <product> [version]
+       install.sh <product> --rollback [version]
        install.sh --list
 
-  product   one of: ${products:-eikona, pinax, auctra, scaena, gitea-mcp, sonora, anatomia, mcp-gateway}
-  version   vX.Y.Z (default: newest release); plain X.Y.Z also accepted
-  --to      install directory (default: ~/.yeisme/bin)
-  --list    print mirrored products and latest tags
+  product        one of: ${products:-eikona, pinax, auctra, scaena, gitea-mcp, sonora, anatomia, mcp-gateway, credentialctl, forma, drivebridge, manju-hotlist}
+  version        vX.Y.Z (default: newest release); plain X.Y.Z also accepted
+  --to DIR       direct install directory (disables single-slot symlink layout)
+  --no-local-bin skip updating ~/.local/bin/<product> symlink in single-slot mode
+  --rollback     revert the authoritative slot symlink to the previous installed release
+  --list         print mirrored products and latest tags
+
+  Default single-slot layout:
+    binary:  ~/.local/share/yeisme/releases/<app>/<version>/<app>
+    slot:    ~/.local/share/yeisme/bin/<app> -> releases/<app>/<version>/<app>
+    link:    ~/.local/bin/<app> -> ~/.local/share/yeisme/bin/<app>
 
   Installation requires release checksums and sha256sum or shasum.
 EOF
@@ -95,7 +204,25 @@ EOF
 
 while [[ $# -gt 0 ]]; do
   case "$1" in
-    --to) DEST="$2"; shift 2 ;;
+    --to)
+      [[ $# -ge 2 ]] || { usage >&2; exit 2; }
+      DEST="$2"
+      CUSTOM_DEST=1
+      shift 2
+      ;;
+    --no-local-bin) NO_LOCAL_BIN=1; shift ;;
+    --rollback) ROLLBACK=1; shift ;;
+    rollback)
+      if [[ -z "$product" && "$ROLLBACK" -eq 0 ]]; then
+        ROLLBACK=1
+        shift
+      else
+        if [[ -z "$product" ]]; then product="$1"
+        elif [[ -z "$version" ]]; then version="$1"
+        else usage >&2; exit 2; fi
+        shift
+      fi
+      ;;
     --list) list_products; exit 0 ;;
     -h|--help) usage; exit 0 ;;
     *)
@@ -114,6 +241,71 @@ package="$product"
 if alias_product="$(scaena_package_product "$product")"; then
   product="$alias_product"
 fi
+
+do_rollback() {
+  local slot_releases_dir="${YEISME_DATA_DIR}/releases/${package}"
+  local slot_bin_dir="${YEISME_DATA_DIR}/bin"
+  local slot_link="${slot_bin_dir}/${package}"
+  local prev_file="${slot_releases_dir}/.previous"
+  local current_target="" target=""
+
+  if [[ -L "$slot_link" ]]; then
+    current_target="$(readlink "$slot_link" 2>/dev/null || true)"
+  elif [[ -x "$slot_link" ]]; then
+    current_target="$slot_link"
+  fi
+
+  if [[ -n "$version" ]]; then
+    local want_ver="$version"
+    want_ver="${want_ver##*/}"
+    case "$want_ver" in
+      v*) ;;
+      *) want_ver="v${want_ver}" ;;
+    esac
+    target="${slot_releases_dir}/${want_ver}/${package}"
+    [[ -x "$target" ]] || die "installed release '$want_ver' not found for '$package' at $target"
+  else
+    if [[ -f "$prev_file" ]]; then
+      local recorded
+      recorded="$(head -n1 "$prev_file" 2>/dev/null || true)"
+      if [[ -n "$recorded" && "$recorded" != "$current_target" && -x "$recorded" ]]; then
+        target="$recorded"
+      fi
+    fi
+    if [[ -z "$target" && -d "$slot_releases_dir" ]]; then
+      local cand
+      while IFS= read -r cand; do
+        [[ -n "$cand" && -x "$cand" && "$cand" != "$current_target" ]] || continue
+        target="$cand"
+        break
+      done < <(find "$slot_releases_dir" -mindepth 2 -maxdepth 2 -type f -name "$package" 2>/dev/null | sort -r)
+    fi
+    [[ -n "$target" ]] || die "no previous release found for '$package' in $slot_releases_dir"
+  fi
+
+  if [[ -n "$current_target" && "$current_target" != "$target" && -x "$current_target" ]]; then
+    atomic_write_file "$current_target" "$prev_file"
+  fi
+  atomic_symlink "$target" "$slot_link"
+  local auth_bin="$slot_link"
+  if [[ "$NO_LOCAL_BIN" -eq 0 ]]; then
+    atomic_symlink "$slot_link" "${YEISME_LOCAL_BIN_DIR}/${package}"
+    auth_bin="${YEISME_LOCAL_BIN_DIR}/${package}"
+  fi
+  echo "install: rolled back $package -> $target"
+  echo "install: slot: $slot_link -> $target"
+  if [[ "$NO_LOCAL_BIN" -eq 0 ]]; then
+    echo "install: link: ${YEISME_LOCAL_BIN_DIR}/${package} -> $slot_link"
+  fi
+  "$slot_link" --version 2>/dev/null || true
+  warn_path_shadows "$package" "$auth_bin" "$slot_link"
+}
+
+if [[ "$ROLLBACK" -eq 1 ]]; then
+  do_rollback
+  exit 0
+fi
+
 if [[ -n "$version" ]]; then
   case "$version" in
     "$package"/*|"$product"/*) ;;
@@ -121,8 +313,6 @@ if [[ -n "$version" ]]; then
     *) version="$product/v$version" ;;
   esac
 fi
-
-die() { echo "install: $*" >&2; exit 1; }
 
 os="$(uname -s)"
 arch="$(uname -m)"
@@ -314,15 +504,90 @@ if [[ -z "$bin" ]]; then
 fi
 [[ -n "$bin" && -f "$bin" ]] || die "no binary found inside the archive"
 
-mkdir -p "$DEST"
-install -m 0755 "$bin" "$DEST/$package" || die "install to $DEST failed"
-echo "install: $package $rel_tag -> $DEST/$package"
-if [[ ":$PATH:" != *":$DEST:"* ]]; then
-  echo "install: add $DEST to PATH, for example:"
-  echo "  export PATH=\"$DEST:\$PATH\""
+release_version="${rel_tag##*/}"
+[[ -n "$release_version" && "$release_version" != "." && "$release_version" != ".." && "$release_version" != */* ]] \
+  || die "invalid release version derived from tag '$rel_tag'"
+
+if [[ "$CUSTOM_DEST" -eq 1 ]]; then
+  mkdir -p "$DEST"
+  smoke_ok=0
+  if command -v mv >/dev/null 2>&1; then
+    staged_bin="$DEST/.${package}.tmp.$$"
+    install -m 0755 "$bin" "$staged_bin" || die "install staging to $DEST failed"
+    if "$staged_bin" --version 2>/dev/null; then
+      smoke_ok=1
+    fi
+    mv -f "$staged_bin" "$DEST/$package" || { rm -f "$staged_bin"; die "install to $DEST failed"; }
+  else
+    install -m 0755 "$bin" "$DEST/$package" || die "install to $DEST failed"
+    if "$DEST/$package" --version 2>/dev/null; then
+      smoke_ok=1
+    fi
+  fi
+  echo "install: $package $rel_tag -> $DEST/$package"
+  if [[ "$smoke_ok" -eq 0 ]]; then
+    echo "install: done (run '$DEST/$package --version' yourself)"
+  fi
+  if [[ ":$PATH:" != *":$DEST:"* ]]; then
+    echo "install: add $DEST to PATH, for example:"
+    echo "  export PATH=\"$DEST:\$PATH\""
+  fi
+  warn_path_shadows "$package" "$DEST/$package" "$DEST/$package"
+  installed_bin="$DEST/$package"
+else
+  slot_releases_dir="${YEISME_DATA_DIR}/releases/${package}"
+  release_dir="${slot_releases_dir}/${release_version}"
+  release_bin="${release_dir}/${package}"
+  slot_bin_dir="${YEISME_DATA_DIR}/bin"
+  slot_link="${slot_bin_dir}/${package}"
+  prev_file="${slot_releases_dir}/.previous"
+
+  mkdir -p "$release_dir" "$slot_bin_dir"
+  staged_bin="${release_dir}/.${package}.tmp.$$"
+  install -m 0755 "$bin" "$staged_bin" || die "install staging to $release_dir failed"
+
+  # Smoke check before atomic cutover so broken binaries never flip the slot.
+  smoke_ok=0
+  if "$staged_bin" --version 2>/dev/null; then
+    smoke_ok=1
+  fi
+
+  mv -f "$staged_bin" "$release_bin" || { rm -f "$staged_bin"; die "atomic release install to $release_bin failed"; }
+
+  prev_target=""
+  if [[ -L "$slot_link" ]]; then
+    prev_target="$(readlink "$slot_link" 2>/dev/null || true)"
+  fi
+  if [[ -n "$prev_target" && "$prev_target" != "$release_bin" && -x "$prev_target" ]]; then
+    atomic_write_file "$prev_target" "$prev_file"
+  fi
+
+  atomic_symlink "$release_bin" "$slot_link"
+  auth_bin="$slot_link"
+  preferred_dir="$slot_bin_dir"
+  if [[ "$NO_LOCAL_BIN" -eq 0 ]]; then
+    atomic_symlink "$slot_link" "${YEISME_LOCAL_BIN_DIR}/${package}"
+    auth_bin="${YEISME_LOCAL_BIN_DIR}/${package}"
+    preferred_dir="${YEISME_LOCAL_BIN_DIR}"
+  fi
+
+  echo "install: $package $rel_tag -> $release_bin"
+  echo "install: slot: $slot_link -> $release_bin"
+  if [[ "$NO_LOCAL_BIN" -eq 0 ]]; then
+    echo "install: link: ${YEISME_LOCAL_BIN_DIR}/${package} -> $slot_link"
+  fi
+  if [[ "$smoke_ok" -eq 0 ]]; then
+    echo "install: done (run '$auth_bin --version' yourself)"
+  fi
+  if [[ ":$PATH:" != *":$preferred_dir:"* && ":$PATH:" != *":$slot_bin_dir:"* ]]; then
+    echo "install: add $preferred_dir to PATH, for example:"
+    echo "  export PATH=\"$preferred_dir:\$PATH\""
+  fi
+  warn_path_shadows "$package" "$auth_bin" "$slot_link"
+  installed_bin="$auth_bin"
 fi
-"$DEST/$package" --version 2>/dev/null || echo "install: done (run '$DEST/$package --version' yourself)"
+
 if [[ "$product" == "eikona" ]]; then
-  echo "install: next (preview): $DEST/eikona setup"
-  echo "install: next (apply):   $DEST/eikona setup --yes"
+  echo "install: next (preview): ${installed_bin%/eikona}/eikona setup"
+  echo "install: next (apply):   ${installed_bin%/eikona}/eikona setup --yes"
 fi

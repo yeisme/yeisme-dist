@@ -27,7 +27,9 @@ Numbers below come from `catalog.json` (regenerated on every sync).
 | credentialctl | credentialctl/v0.4.0 | 2 | `yeisme/credentialctl` |
 | template-registry | template-registry/v0.1.0 | 1 | `yeisme/backend-server-template-registry` |
 | manju | - | 0 | `yeisme/yeisme-agent` |
+| manju-hotlist | - | 0 | `yeisme/manju-hotlist` |
 | drivebridge | - | 0 | `yeisme/drivebridge` |
+| forma | - | 0 | `yeisme/forma` |
 <!-- catalog-products:end -->
 
 Releases are tagged `<product>/vX.Y.Z`. More products are appended to

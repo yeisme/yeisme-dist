@@ -7,6 +7,9 @@
 # files instead of calling the network, and DIST_VERIFY_NOW to pin receipt
 # produced_at. These are the only test seams.
 
+VERIFY_LIB_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+DIST_JSON_PY="$VERIFY_LIB_DIR/dist_json.py"
+
 # Single network choke point. <logical> names the call for fixtures; the
 # fixture file is "$DIST_VERIFY_FIXTURE_DIR/api/<logical with / and : as _>.json".
 gh_api() {
@@ -87,6 +90,10 @@ checksum_digest_for_asset() { # <checksums-file> <asset-name>
 # manifest remain compatible. Supported manifests are the shared product
 # contract and Eikona's release-bound legacy contract.
 verify_declared_skills_assets() { # <product> <upstream-tag> <assets-dir>
+  if command -v python3 >/dev/null && [[ -f "$DIST_JSON_PY" ]]; then
+    python3 "$DIST_JSON_PY" verify-skills --product "$1" --tag "$2" --assets-dir "$3"
+    return $?
+  fi
   local product="$1" tag="$2" dir="$3"
   local manifest="$dir/$product-install-manifest.json"
   if [[ ! -f "$manifest" ]]; then
@@ -201,6 +208,38 @@ verify_declared_skills_assets() { # <product> <upstream-tag> <assets-dir>
 verify_release_evidence() { # <product> <src> <strip> <policy_file> <release_json_file> <assets_dir> [hint_json]
   local product="$1" src="$2" strip="$3" policy="$4" rel="$5" dir="$6"
   local hint="${7:-}"
+  if command -v python3 >/dev/null && [[ -f "$DIST_JSON_PY" ]]; then
+    local pre_out
+    if ! pre_out="$(python3 "$DIST_JSON_PY" verify-release --mode pre \
+        --product "$product" --src "$src" --strip "$strip" \
+        --policy "$policy" --release-file "$rel" --assets-dir "$dir" --hint "$hint")"; then
+      printf '%s\n' "$pre_out"
+      return 1
+    fi
+    if [[ "$pre_out" == NEED_REV$'\t'* ]]; then
+      local need_tag="${pre_out#NEED_REV$'\t'}"
+      local ref_json sha objtype
+      ref_json="$(gh_api "tag_ref:$src:$need_tag" "repos/$src/git/ref/tags/$need_tag")" \
+        || { emit_fail source_revision_unavailable; return 1; }
+      sha="$(jq -r '.object.sha // empty' <<<"$ref_json")"
+      objtype="$(jq -r '.object.type // "commit"' <<<"$ref_json")"
+      if [[ "$objtype" == "tag" ]]; then
+        ref_json="$(gh_api "tag_obj:$src:$sha" "repos/$src/git/tags/$sha")" \
+          || { emit_fail source_revision_unavailable; return 1; }
+        sha="$(jq -r '.object.sha // empty' <<<"$ref_json")"
+      fi
+      if [[ ! "$sha" =~ ^[0-9a-f]{40}$ ]]; then
+        emit_fail source_revision_unavailable; return 1
+      fi
+      python3 "$DIST_JSON_PY" verify-release --mode post \
+        --product "$product" --src "$src" --strip "$strip" \
+        --policy "$policy" --release-file "$rel" --assets-dir "$dir" \
+        --hint "$hint" --revision "$sha"
+      return $?
+    fi
+    printf '%s\n' "$pre_out"
+    return 0
+  fi
   local tag ver ver_num dist_tag pattern
 
   if [[ "$(jq -r '.product // ""' "$policy")" != "$product" ]] \
@@ -383,6 +422,10 @@ verify_release_evidence() { # <product> <src> <strip> <policy_file> <release_jso
 # Re-hash mirrored assets and compare against the verified upstream digests.
 # On success prints the mirrored_assets JSON array and returns 0.
 verify_mirror_assets() { # <upstream_assets_json> <mirror_dir>
+  if command -v python3 >/dev/null && [[ -f "$DIST_JSON_PY" ]]; then
+    python3 "$DIST_JSON_PY" verify-mirror --expected-json "$1" --mirror-dir "$2"
+    return $?
+  fi
   local expected_json="$1" dir="$2"
   local mirrored="[" ok=0 name d exp
   ok=1
@@ -467,6 +510,10 @@ record_failed_attempt() { # <product> <version> <result_json>
 # local receipts/ directory (never from GitHub API data) so they survive every
 # catalog regeneration. Catalog schema_version stays 1; fields are optional.
 catalog_join_receipts() { # <name> <releases_json>
+  if command -v python3 >/dev/null && [[ -f "$DIST_JSON_PY" ]]; then
+    python3 "$DIST_JSON_PY" join-receipts --product "$1" --releases-json "$2" --dist-root "$(dist_root)"
+    return $?
+  fi
   local name="$1" releases="$2"
   local out="[" first=1 rel ver rp rsha
   while IFS= read -r rel; do

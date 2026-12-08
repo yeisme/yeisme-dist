@@ -21,4 +21,6 @@ credentialctl|yeisme/credentialctl|
 # cohors.
 template-registry|yeisme/backend-server-template-registry|
 manju|yeisme/yeisme-agent|manju/
+manju-hotlist|yeisme/manju-hotlist|
 drivebridge|yeisme/drivebridge|
+forma|yeisme/forma|

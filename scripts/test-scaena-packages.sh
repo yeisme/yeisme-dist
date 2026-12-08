@@ -19,9 +19,8 @@
 set -euo pipefail
 
 REAL_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
-command -v jq >/dev/null || { echo 'jq required' >&2; exit 2; }
-command -v curl >/dev/null || { echo 'curl required' >&2; exit 2; }
-command -v sha256sum >/dev/null || { echo 'sha256sum required' >&2; exit 2; }
+source "$REAL_ROOT/scripts/lib/common.sh"
+require_cmds jq curl sha256sum
 
 # Transitional guard: every gate below exercises files owned by
 # scaena-v0-4-package-channels-v1. On a tree where that change is absent,
@@ -40,8 +39,6 @@ SBX="$(mktemp -d)"
 trap 'rm -rf "$SBX"' EXIT
 
 fail=0
-ok()  { echo "ok  $1"; }
-bad() { echo "FAIL $1" >&2; fail=1; }
 
 source "$REAL_ROOT/scripts/lib/scaena-packages.sh"
 
@@ -185,13 +182,19 @@ t_alias_table_no_drift() {
   [[ "$(scaena_package_defaults | sort | tr '\n' ' ')" == "scaena scaena-api scaena-production-worker " ]]
 }
 
-# 2. Default `install.sh scaena` keeps the legacy destination and archive.
+# 2. Default `install.sh scaena` installs into the single authoritative slot.
 t_install_default_compat() {
-  rm -rf "$SBX/home/.yeisme"
+  rm -rf "$SBX/home/.local"
   run_install scaena >/dev/null || return 1
-  assert_root_clean "$SBX/home/.yeisme/bin" scaena || return 1
-  [[ "$("$SBX/home/.yeisme/bin/scaena" --version)" == "scaena v0.4.0 linux/amd64" ]] \
-    && [[ "$("$SBX/home/.yeisme/bin/scaena" --help)" == "scaena help linux/amd64" ]]
+  local rel_bin="$SBX/home/.local/share/yeisme/releases/scaena/v0.4.0/scaena"
+  local slot_bin="$SBX/home/.local/share/yeisme/bin/scaena"
+  local local_bin="$SBX/home/.local/bin/scaena"
+  [[ -x "$rel_bin" && -L "$slot_bin" && -L "$local_bin" ]] || return 1
+  [[ "$(readlink "$slot_bin")" == "$rel_bin" ]] || return 1
+  [[ "$(readlink "$local_bin")" == "$slot_bin" ]] || return 1
+  assert_root_clean "$SBX/home/.local/share/yeisme/bin" scaena || return 1
+  [[ "$("$local_bin" --version)" == "scaena v0.4.0 linux/amd64" ]] \
+    && [[ "$("$local_bin" --help)" == "scaena help linux/amd64" ]]
 }
 
 # 3. `scaena-api` selects the scaena-api_ archive from the shared Release:
@@ -326,7 +329,7 @@ t_manifest_group_generated() {
   for pkg in "${SCAENA_PKGS[@]}"; do
     cask="$GEN_OUT/Casks/$pkg.rb"; scoop="$GEN_OUT/bucket/$pkg.json"
     [[ -s "$cask" && -s "$scoop" ]] || return 1
-    ruby -c "$cask" >/dev/null 2>&1 || return 1
+    check_cask_syntax "$cask" || return 1
     grep -qF 'version "0.4.0"' "$cask" || return 1
     grep -qF "binary \"$pkg\"" "$cask" || return 1
     grep -qF 'on_macos do' "$cask" && grep -qF 'on_linux do' "$cask" || return 1
